@@ -71,21 +71,32 @@ def install(root: Path, prefix: str | None = None) -> tuple[Path, bool]:
             loaded = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise GateError(f"{path} is not valid JSON ({exc}); not touching it") from None
-        if isinstance(loaded, dict):
-            data = loaded
+        except (OSError, UnicodeDecodeError) as exc:
+            raise GateError(f"cannot read {path}: {getattr(exc, 'strerror', None) or exc}; not touching it") from None
+        if not isinstance(loaded, dict):
+            raise GateError(f"{path} is not a JSON object; not touching it")
+        data = loaded
     hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise GateError(f'"hooks" in {path} is not an object; not touching it')
     prefix = prefix or command_prefix()
     changed = False
     for event, sub in (("SessionStart", "session-start"), ("Stop", "stop")):
         entries = hooks.setdefault(event, [])
+        if not isinstance(entries, list):
+            raise GateError(f'"hooks.{event}" in {path} is not a list; not touching it')
         present = any("narrowpy" in h.get("command", "") and f"hook {sub}" in h.get("command", "")
-                      for e in entries if isinstance(e, dict) for h in e.get("hooks", []) if isinstance(h, dict))
+                      for e in entries if isinstance(e, dict) and isinstance(e.get("hooks"), list)
+                      for h in e["hooks"] if isinstance(h, dict) and isinstance(h.get("command", ""), str))
         if not present:
             entries.append({"hooks": [{"type": "command", "command": f"{prefix} hook {sub}", "timeout": 120}]})
             changed = True
     if changed:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:
+            raise GateError(f"cannot write {path}: {exc.strerror or exc}") from None
     return path, changed
 
 

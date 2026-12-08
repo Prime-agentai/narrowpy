@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.2 (2026-12-08)
+
+Bad arguments and odd files now stop with one line and exit 2, never a traceback or a silent fallback.
+
+- Fixed: `--max-interface 0` quietly meant the default and `--max-interface -3` was accepted
+  (it made the check report more); both are now refused with "must be 1 or more".
+- Fixed: `check --baseline typo.json` ignored a baseline file that does not exist and printed every
+  finding as if no ratchet was set; it now says "baseline file not found" and exits 2. A baseline that
+  is a directory or not UTF-8 gets the same treatment instead of a traceback. The default
+  `.narrowpy-baseline.json` may still be absent.
+- Fixed: `baseline -o <unwritable path>` ended in a traceback, and `baseline <missing dir>` analysed
+  nothing and wrote a file there; both exit 2 with a message.
+- Fixed: `hook install <path that does not exist>` created `<path>/.claude/` for a typo; it now
+  refuses a path that is not a directory. Settings of an unexpected shape (a JSON list or string, `hooks`
+  or an event that is not the expected type) used to be silently replaced or crashed; they are left
+  untouched and reported. Settings that are not UTF-8 or cannot be written are reported, not crashes.
+- Tests 92 -> 111 (`tests/test_arguments.py`; 16 of the 19 fail on 0.1.1).
+
 ## 0.1.1 (2026-11-27)
 
 - Fixed: a directory without `__init__.py` inside a regular package (a PEP 420 namespace

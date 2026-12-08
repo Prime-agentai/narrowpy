@@ -26,6 +26,17 @@ EXPLAIN = {
 }
 
 
+def _positive(text: str) -> int:
+    """argparse type for counts: ``0`` and negatives used to be accepted and quietly meant something else."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {value}")
+    return value
+
+
 def _config(args: argparse.Namespace, root: Path) -> Config:
     cfg = Config.load(root)
     for problem in cfg.problems:
@@ -52,6 +63,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             ref, mode = findings_at(root, args.base, cfg), f"new or worse since {args.base}"
         elif not args.no_baseline:
             bl = Path(args.baseline) if args.baseline else root / cfg.baseline
+            if args.baseline and not bl.is_file():
+                raise GateError(f"baseline file not found: {bl} (drop --baseline to use the default, or --no-baseline)")
             if bl.is_file():
                 ref, mode = read_baseline(bl), f"new or worse than {bl.name}"
         if ref is not None:
@@ -89,10 +102,17 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def cmd_baseline(args: argparse.Namespace) -> int:
     root = Path(args.path).resolve()
+    if not root.is_dir():
+        print(f"narrowpy: not a directory: {root}", file=sys.stderr)
+        return 2
     cfg = _config(args, root)
     findings = analyze(root, cfg).findings
     path = Path(args.output) if args.output else root / cfg.baseline
-    write_baseline(path, findings)
+    try:
+        write_baseline(path, findings)
+    except GateError as exc:
+        print(f"narrowpy: {exc}", file=sys.stderr)
+        return 2
     print(f"narrowpy: wrote {len(findings)} known finding{'s' if len(findings) != 1 else ''} to {path}")
     print("Commit it. From now on `narrowpy check` fails only on findings that are new or worse.")
     return 0
@@ -101,6 +121,9 @@ def cmd_baseline(args: argparse.Namespace) -> int:
 def cmd_hook(args: argparse.Namespace) -> int:
     if args.action == "install":
         root = Path(args.path).resolve()
+        if not root.is_dir():
+            print(f"narrowpy: not a directory: {root}", file=sys.stderr)
+            return 2
         try:
             path, changed = hooks.install(root, args.command)
         except GateError as exc:
@@ -130,7 +153,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("path", nargs="?", default=".", help="project root (default: .)")
         sp.add_argument("--exclude", action="append", metavar="GLOB", help="skip paths matching GLOB (repeatable)")
         sp.add_argument("--include-tests", action="store_true", help="analyse tests/, docs/, examples/ and test_*.py too")
-        sp.add_argument("--max-interface", type=int, metavar="N", help="what a reader holds in mind (default 7)")
+        sp.add_argument("--max-interface", type=_positive, metavar="N", help="what a reader holds in mind (default 7)")
         sp.add_argument("--lint", action="append", choices=LINTS, help="run only this lint (repeatable)")
 
     c = sub.add_parser("check", help="report structural problems (exit 1 if any are new)")

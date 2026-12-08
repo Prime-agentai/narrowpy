@@ -79,7 +79,10 @@ def write_baseline(path: Path, findings: list[Finding]) -> None:
         "written_by": __version__,
         "findings": {f.key: {"metric": f.metric, "message": f.message} for f in sorted(findings, key=lambda f: f.key)},
     }
-    path.write_text(json.dumps(body, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        path.write_text(json.dumps(body, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise GateError(f"cannot write the baseline to {path}: {exc.strerror or exc}") from None
 
 
 def parse_baseline(text: str, where: str) -> dict[str, int]:
@@ -98,7 +101,11 @@ def parse_baseline(text: str, where: str) -> dict[str, int]:
 
 
 def read_baseline(path: Path) -> dict[str, int]:
-    return parse_baseline(path.read_text(encoding="utf-8"), str(path))
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise GateError(f"cannot read the baseline {path}: {getattr(exc, 'strerror', None) or exc}") from None
+    return parse_baseline(text, str(path))
 
 
 # -- git --------------------------------------------------------------------------
