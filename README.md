@@ -116,6 +116,9 @@ flowchart LR
 **CI.** Use the GitHub annotations or SARIF formats:
 
 ```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0        # --base needs the base branch's history; the default checkout is 1 commit deep
 - uses: astral-sh/setup-uv@v6
 - run: uvx --from git+https://github.com/Prime-agentai/narrowpy narrowpy check --base origin/${{ github.base_ref }} --format github
 ```

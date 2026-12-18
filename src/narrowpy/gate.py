@@ -130,7 +130,30 @@ def repo_paths(root: Path) -> tuple[Path, str]:
 
 
 def resolve_rev(root: Path, rev: str) -> str:
-    return str(git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"))
+    """The commit ``rev`` names, or a GateError that says why it names none."""
+    try:
+        return str(git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"))
+    except GateError as exc:
+        # git is silent about *why* with --quiet, so look: it is nearly always one of three things.
+        if "not a git repository" in str(exc):
+            raise GateError(f"{root} is not inside a git repository, so `--base {rev}` has nothing to compare with") from None
+        try:
+            git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        except GateError:
+            raise GateError(f"this repository has no commits yet, so there is no `{rev}` to compare with") from None
+        try:
+            shallow = git(root, "rev-parse", "--is-shallow-repository") == "true"
+        except GateError:
+            shallow = False
+        if shallow:
+            raise GateError(
+                f"revision `{rev}` is not in this shallow clone. In CI, fetch the history first: "
+                f"`git fetch --unshallow` (GitHub Actions: `fetch-depth: 0` on actions/checkout)"
+            ) from None
+        raise GateError(
+            f"unknown git revision `{rev}` (a branch, tag or commit; in CI a branch like `origin/main` "
+            f"must be fetched first: `git fetch origin main`)"
+        ) from None
 
 
 def show_file(root: Path, rev: str, rel: str) -> str | None:
@@ -180,8 +203,6 @@ def _cfg_hash(cfg: Config) -> str:
 def findings_at(root: Path, rev: str, cfg: Config) -> dict[str, int]:
     """Analyse the tree at ``rev`` with today's config; cached per commit."""
     sha = resolve_rev(root, rev)
-    if not sha:
-        raise GateError(f"unknown revision: {rev}")
     cache = _cache_dir(root)
     _top, prefix = repo_paths(root)
     cache_file = cache / f"{sha}-{hashlib.sha256(prefix.encode()).hexdigest()[:8]}-{_cfg_hash(cfg)}.json" if cache else None

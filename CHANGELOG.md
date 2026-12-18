@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3 (2026-12-18)
+
+`--base REV` says why a revision cannot be used, instead of echoing a git command.
+
+- Fixed: `check --base origin/main` in a default CI checkout (shallow, one commit deep) failed with
+  `git rev-parse --verify --quiet origin/main^{commit}: failed`. It now says the revision is not in
+  this shallow clone and how to fetch it (`fetch-depth: 0` on actions/checkout, or
+  `git fetch --unshallow`). A repository with no commits, a directory outside any git repository and
+  a plain unknown revision each get their own one-line message (exit 2, as before).
+- Fixed: the README's CI snippet had no checkout step, so copying it into a workflow reproduced the
+  error above; it now checks out with `fetch-depth: 0`.
+
 ## 0.1.2 (2026-12-08)
 
 Bad arguments and odd files now stop with one line and exit 2, never a traceback or a silent fallback.
