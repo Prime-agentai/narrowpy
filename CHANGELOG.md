@@ -17,6 +17,9 @@ Findings are byte-for-byte the same on every project below (checked against 0.1.
 - Fixed (memory): the per-tree caches were never released, so a long-running process (the MCP server)
   kept every analysed project in memory: +140 MB per call on a 107,000-line project, measured. They are
   released when each analysis ends; memory now levels off.
+- The Stop hook on pydantic-ai (two analyses: the session's base tree and the working tree; hook timeout
+  120 s): 132 s and 265 s in two runs on 0.1.3, 36 to 45 s on 0.1.4 (three runs; this box is shared, so
+  single timings swing by 2x). The hook also keeps the collector off between its two analyses.
 - Changed: the console script is `narrowpy.cli:run` (was `main`); `python -m narrowpy` and the
   `narrowpy` command behave as before. `main(argv)` still returns the exit code for callers and tests.
 - Tests 116 -> 122: `tests/test_speed_paths.py` checks the walkers against `ast` on stdlib sources, the

@@ -134,8 +134,11 @@ def test_analysis_gives_the_syntax_trees_back(tmp_path: Path, monkeypatch: pytes
     assert own_nodes.cache_info().currsize == 0 and module_nodes.cache_info().currsize == 0
     assert own_scope.cache_info().currsize == 0 and module_scope_nodes.cache_info().currsize == 0
     monkeypatch.setattr(lints, "RELEASE_AFTER_RUN", False)  # a one-shot process keeps them for speed
+    gc.enable()
     lints.analyze(tmp_path)
     assert own_nodes.cache_info().currsize > 0
+    assert not gc.isenabled()  # nothing to give back: the process is about to exit
+    gc.enable()
     clear_caches()
 
 

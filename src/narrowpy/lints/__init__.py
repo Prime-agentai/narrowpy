@@ -27,8 +27,10 @@ class Analysis:
 
 
 # A long-running process (the MCP server) must give each project's syntax trees back when an analysis
-# ends, or every call adds the whole project to its memory. A process that analyses and exits sets
-# this to False: freeing millions of objects one by one just before exit took 12 s on a 640 000-line repo.
+# ends, and turn the collector back on, or every call adds the whole project to its memory. A process
+# that analyses and exits sets this to False: it keeps the trees and leaves the collector off, because
+# freeing millions of objects one by one just before exit took 12 s on a 640 000-line repo, and the
+# Stop hook's second analysis (the base tree) only re-scanned the first one's heap.
 RELEASE_AFTER_RUN = True
 ANALYSES_RUN = 0
 
@@ -46,7 +48,7 @@ def analyze(root: Path, cfg: Config | None = None) -> Analysis:
     finally:
         if RELEASE_AFTER_RUN:
             clear_caches()
-        if was_enabled:
+        if was_enabled and RELEASE_AFTER_RUN:
             gc.enable()
 
 
