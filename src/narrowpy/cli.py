@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
-from . import __version__, hooks, mcp, render
+from . import __version__, hooks, lints, mcp, render
 from .discover import Config
 from .findings import HINTS, LINTS
 from .gate import GateError, compare, findings_at, read_baseline, write_baseline
@@ -186,6 +188,26 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("lint", nargs="?", choices=LINTS)
     e.set_defaults(func=cmd_explain)
     return p
+
+
+def run() -> NoReturn:
+    """The console-script entry point: :func:`main`, then exit.
+
+    A one-shot run that analysed a project leaves without tearing its heap down object by object
+    (the same trick mypy uses); output is flushed first. ``narrowpy mcp`` is long-running and exits normally.
+    """
+    one_shot = sys.argv[1:2] != ["mcp"]
+    if one_shot:
+        lints.RELEASE_AFTER_RUN = False
+    rc = main()
+    if one_shot and lints.ANALYSES_RUN:
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except (OSError, ValueError):
+            sys.exit(rc)  # e.g. a closed pipe: let the interpreter report it the usual way
+        os._exit(rc)
+    sys.exit(rc)
 
 
 def main(argv: list[str] | None = None) -> int:

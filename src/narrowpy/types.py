@@ -14,6 +14,7 @@ import builtins
 import functools
 from dataclasses import dataclass
 
+from .astwalk import children, walk
 from .hierarchy import lineage, member
 from .project import ClassInfo, ImportBinding, MethodInfo, Module, Project, is_main_guard, last_ident
 
@@ -93,19 +94,27 @@ def _strip_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
 @functools.lru_cache(maxsize=None)
 def own_nodes(root: ast.AST) -> tuple[ast.AST, ...]:
     """Every node under ``root`` that is not inside a nested def, class or lambda (parents first)."""
-    return tuple(_own_nodes(root))
+    return own_scope(root)[0]
 
 
-def _own_nodes(root: ast.AST) -> list[ast.AST]:
+@functools.lru_cache(maxsize=None)
+def own_scope(root: ast.AST) -> tuple[tuple[ast.AST, ...], dict[ast.AST, ast.AST]]:
+    """:func:`own_nodes` plus each node's parent, from one walk (``root`` is the parent of its children)."""
     out: list[ast.AST] = []
-    todo = list(ast.iter_child_nodes(root))
+    parent: dict[ast.AST, ast.AST] = {}
+    todo = children(root)
+    for c in todo:
+        parent[c] = root
     while todo:
         n = todo.pop()
         out.append(n)
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             continue
-        todo.extend(ast.iter_child_nodes(n))
-    return out
+        kids = children(n)
+        for c in kids:
+            parent[c] = n
+        todo.extend(kids)
+    return tuple(out), parent
 
 
 class Typer:
@@ -268,7 +277,7 @@ class Typer:
 
     def _derived_from_values(self, v: ast.expr, params: dict[str, ast.expr | None]) -> bool:
         """``method.upper()`` where ``method: str``: built only from value parameters and builtins."""
-        names = {n.id for n in ast.walk(v) if isinstance(n, ast.Name)}
+        names = {n.id for n in walk(v) if isinstance(n, ast.Name)}
         values = self._value_params(params, self)
         return bool(names & values) and names <= values | BUILTIN_NAMES
 
@@ -295,7 +304,7 @@ class Typer:
                 if m.name in BUILD_METHODS or m.kind in ("static", "class") or not m.node.args.args:
                     continue
                 me = m.node.args.args[0].arg
-                for n in ast.walk(m.node):
+                for n in walk(m.node):
                     target = n.value if isinstance(n, ast.Subscript) else n
                     if isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, (ast.Store, ast.Del)):
                         while isinstance(target, (ast.Attribute, ast.Subscript)):
@@ -376,16 +385,18 @@ class Typer:
                 events.append((n.name, "ann", n.type))
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not isinstance(root, ast.Module):
                 events.append((n.name, "unknown", None))
-        names = {e[0] for e in events} - set(params)
+        by_name: dict[str, list[tuple[str, ast.expr | None]]] = {}
+        for ename, kind, expr in events:
+            if ename not in params:
+                by_name.setdefault(ename, []).append((kind, expr))
+        names = list(by_name)  # first-bound order, so the result does not depend on hash order
         env: dict[str, Ty | None] = {name: None for name in names}
         s.env.update(env)
         for _ in range(3):
             changed = False
             for name in names:
                 results: list[Ty | None] = []
-                for ename, kind, expr in events:
-                    if ename != name:
-                        continue
+                for kind, expr in by_name[name]:
                     if kind == "value" and isinstance(expr, ast.Constant) and expr.value is None:
                         continue
                     results.append(self._event_type(s, kind, expr))
@@ -516,18 +527,36 @@ class Typer:
         return found.owner, found.method
 
 
+def clear_caches() -> None:
+    """Forget the per-tree caches. They are keyed by AST node, so they keep every analysed tree alive."""
+    for cached in (own_nodes, own_scope, module_nodes, module_scope_nodes):
+        cached.cache_clear()
+
+
 @functools.lru_cache(maxsize=None)
 def module_nodes(tree: ast.Module) -> tuple[ast.AST, ...]:
     """Module-level nodes outside any def, class, lambda or ``if __name__ == "__main__":`` block."""
+    return module_scope_nodes(tree)[0]
+
+
+@functools.lru_cache(maxsize=None)
+def module_scope_nodes(tree: ast.Module) -> tuple[tuple[ast.AST, ...], dict[ast.AST, ast.AST]]:
+    """:func:`module_nodes` plus each node's parent (a top-level statement's parent is the module)."""
     out: list[ast.AST] = []
+    parent: dict[ast.AST, ast.AST] = {}
     todo: list[ast.AST] = [s for s in tree.body if not is_main_guard(s)]
+    for s in todo:
+        parent[s] = tree
     while todo:
         n = todo.pop()
         out.append(n)
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             continue
-        todo.extend(ast.iter_child_nodes(n))
-    return tuple(out)
+        kids = children(n)
+        for c in kids:
+            parent[c] = n
+        todo.extend(kids)
+    return tuple(out), parent
 
 
 @functools.lru_cache(maxsize=4096)

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.4 (2026-12-29)
+
+Large projects analyse 1.3 to 4 times faster, and `narrowpy mcp` no longer grows with every call.
+Findings are byte-for-byte the same on every project below (checked against 0.1.3 output).
+
+- Fixed (speed): `shallow-module` rescanned every reference once per module and once per package, so the
+  cost grew with modules x references. It now indexes uses once. On pydantic-ai (1,544 modules) that
+  lint went from 38 s to 1.6 s.
+- Fixed (speed): the cyclic garbage collector is off while a project is analysed (analysis allocates
+  millions of objects and frees almost none until it ends; the collector only re-scanned them), the
+  syntax tree is walked with a cheaper iterator in the same order as `ast`, and each scope's parent map
+  comes from the walk that already happens instead of a second one.
+- Fixed (speed): a one-shot `narrowpy` run no longer spends its last seconds freeing the heap object by
+  object (12 s on pydantic-ai); it flushes its output and exits. `narrowpy mcp` exits normally.
+- Fixed (memory): the per-tree caches were never released, so a long-running process (the MCP server)
+  kept every analysed project in memory: +140 MB per call on a 107,000-line project, measured. They are
+  released when each analysis ends; memory now levels off.
+- Changed: the console script is `narrowpy.cli:run` (was `main`); `python -m narrowpy` and the
+  `narrowpy` command behave as before. `main(argv)` still returns the exit code for callers and tests.
+- Tests 116 -> 122: `tests/test_speed_paths.py` checks the walkers against `ast` on stdlib sources, the
+  use index against the scan it replaced, the garbage collector's state afterwards, that the caches are
+  released, and that the process keeps its exit code and all its output.
+
 ## 0.1.3 (2026-12-18)
 
 `--base REV` says why a revision cannot be used, instead of echoing a git command.

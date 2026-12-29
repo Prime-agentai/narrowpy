@@ -16,9 +16,10 @@ import ast
 from collections import defaultdict
 from dataclasses import dataclass
 
+from ..astwalk import walk
 from ..facts import Facts
 from ..findings import HINTS, Finding, Site
-from ..project import Project
+from ..project import Module, Project
 
 
 @dataclass(frozen=True)
@@ -31,9 +32,44 @@ def _is_dunder(name: str) -> bool:
     return name.startswith("__") and name.endswith("__")
 
 
-def _working_functions(p: Project, modules: set[str]) -> dict[str, Fn]:
+class _Uses:
+    """Where each function is used from, indexed once.
+
+    Asking "who outside this module uses what" by scanning every reference for every module and
+    package is quadratic; on a 640 000-line monorepo it was most of the run time.
+    """
+
+    def __init__(self, facts: Facts) -> None:
+        # target -> (position, calling module, site), function references first, then method uses
+        self.first: dict[str, list[tuple[int, str, Site]]] = defaultdict(list)
+        self.callers: dict[str, set[str]] = defaultdict(set)
+        n = 0
+        for r in facts.references:
+            self.callers[r.target.qualname].add(r.module)
+            if r.target.kind == "function":
+                self.first[r.target.qualname].append((n, r.module, r.site))
+            n += 1
+        for u in facts.method_uses:
+            q = f"{u.owner}.{u.method}"
+            self.callers[q].add(u.module)
+            self.first[q].append((n, u.module, u.site))
+            n += 1
+
+    def shown(self, fns: dict[str, Fn], modules: set[str]) -> dict[str, Site]:
+        """Each function used from outside ``modules``, with its first outside use, in discovery order."""
+        found: list[tuple[int, str, Site]] = []
+        for q in fns:
+            for n, module, site in self.first.get(q, ()):
+                if module not in modules:
+                    found.append((n, q, site))
+                    break
+        found.sort(key=lambda t: t[0])
+        return {q: site for _, q, site in found}
+
+
+def _working_functions(p: Project, modules: set[str], all_modules: list[Module]) -> dict[str, Fn]:
     out: dict[str, Fn] = {}
-    here = [m for m in p.iter_modules() if m.name in modules]
+    here = [m for m in all_modules if m.name in modules]
     classes_here = {c.qualname for m in here for c in m.classes}
     for c in (c for m in here for c in m.classes):
         for m in c.methods.values():
@@ -50,7 +86,7 @@ def _working_functions(p: Project, modules: set[str]) -> dict[str, Fn]:
         for ann in anns:
             if ann is None:
                 continue
-            for n in ast.walk(ann):
+            for n in walk(ann):
                 if isinstance(n, (ast.Name, ast.Attribute)):
                     sym = p.resolve_expr(mod, n)
                     if sym is not None and sym.qualname in classes_here:
@@ -68,22 +104,12 @@ def _home(p: Project, qualname: str) -> str:
     return fn.module if fn is not None else qualname.rsplit(".", 2)[0]
 
 
-def _unit(p: Project, facts: Facts, name: str, modules: set[str], max_size: int) -> tuple[Finding, set[str]] | None:
-    fns = _working_functions(p, modules)
+def _unit(p: Project, uses: _Uses, all_modules: list[Module], name: str, modules: set[str],
+          max_size: int) -> tuple[Finding, set[str]] | None:
+    fns = _working_functions(p, modules, all_modules)
     if len(fns) <= max_size:
         return None
-    shown: dict[str, Site] = {}
-    for r in facts.references:
-        if r.module in modules or r.target.kind != "function":
-            continue
-        if r.target.qualname in fns:
-            shown.setdefault(r.target.qualname, r.site)
-    for u in facts.method_uses:
-        if u.module in modules:
-            continue
-        q = f"{u.owner}.{u.method}"
-        if q in fns:
-            shown.setdefault(q, u.site)
+    shown = uses.shown(fns, modules)
     hidden = len(fns) - len(shown)
     if len(shown) <= max_size or len(shown) < hidden:
         return None
@@ -103,8 +129,7 @@ def _unit(p: Project, facts: Facts, name: str, modules: set[str], max_size: int)
         names = ", ".join(sorted(q.rsplit(".", 1)[-1] for q in qs)[:max_size])
         more = f" +{len(qs) - max_size}" if len(qs) > max_size else ""
         notes.append(f"`{t.rsplit('.', 1)[-1]}`: {names}{more}")
-    callers = sorted({r.module for r in facts.references if r.module not in modules and r.target.qualname in shown}
-                     | {u.module for u in facts.method_uses if u.module not in modules and f"{u.owner}.{u.method}" in shown})
+    callers = sorted({m for q in shown for m in uses.callers[q] if m not in modules})
     if callers:
         notes.append("used from: " + ", ".join(f"`{c}`" for c in callers[:max_size]) + (" ..." if len(callers) > max_size else ""))
     mod = p.find_module(name)
@@ -125,17 +150,19 @@ def _unit(p: Project, facts: Facts, name: str, modules: set[str], max_size: int)
 def check(p: Project, facts: Facts, max_size: int) -> list[Finding]:
     findings: list[Finding] = []
     flagged: set[str] = set()
-    for name in [m.name for m in p.iter_modules()]:
-        hit = _unit(p, facts, name, {name}, max_size)
+    uses = _Uses(facts)
+    all_modules = p.iter_modules()
+    names = [m.name for m in all_modules]
+    for name in names:
+        hit = _unit(p, uses, all_modules, name, {name}, max_size)
         if hit is not None:
             findings.append(hit[0])
             flagged.add(name)
-    names = [m.name for m in p.iter_modules()]
-    for pkg in [m.name for m in p.iter_modules() if m.src.is_package]:
+    for pkg in [m.name for m in all_modules if m.src.is_package]:
         subtree = {m for m in names if m == pkg or m.startswith(pkg + ".")}
         if len(subtree) < 2:
             continue
-        hit = _unit(p, facts, pkg, subtree, max_size)
+        hit = _unit(p, uses, all_modules, pkg, subtree, max_size)
         if hit is None:
             continue
         finding, shown = hit

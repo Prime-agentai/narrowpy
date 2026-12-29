@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from .astwalk import walk
 from .discover import Config, SourceFile, find_sources
 
 SymbolKind = Literal["module", "class", "function"]
@@ -338,7 +339,7 @@ class Project:
             if m.kind in ("static", "class") or not m.node.args.args:
                 continue
             me = m.node.args.args[0].arg
-            for sub in ast.walk(m.node):
+            for sub in walk(m.node):
                 target: ast.expr | None = None
                 ann: ast.expr | None = None
                 if isinstance(sub, ast.AnnAssign):

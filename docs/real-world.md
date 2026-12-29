@@ -70,6 +70,28 @@ The other three repos run the same day (starlette, langgraph, openai-agents-pyth
 finding counts before and after, so the change moves nothing where every directory is a package.
 Test: `tests/test_edges.py::test_namespace_subpackage_gets_its_full_name`.
 
+## Speed on large projects (0.1.3 vs 0.1.4)
+
+One run each on the same 6-CPU Linux box, Python 3.12, default settings, shallow clones of
+2026-12-29; "analysis" is the `[N s]` figure narrowpy prints. Findings were identical before and after
+on all seven (compared line for line, timing line excluded). Timings on a shared machine move by
+several percent between runs; the ratios are what to read.
+
+| Project | Commit | Lines | Modules | 0.1.3 | 0.1.4 |
+|---|---|---:|---:|---:|---:|
+| [pydantic-ai](https://github.com/pydantic/pydantic-ai) | 48002ca | 637,514 | 1,544 | 122.8 s | 31.6 s |
+| [sqlalchemy](https://github.com/sqlalchemy/sqlalchemy) | 1e3fd2f | 269,806 | 260 | 19.8 s | 9.7 s |
+| [mypy](https://github.com/python/mypy) | 557171c | 170,553 | 340 | 23.6 s | 11.8 s |
+| [django](https://github.com/django/django) | eff6995 | 163,554 | 915 | 23.2 s | 12.4 s |
+| [fastmcp](https://github.com/PrefectHQ/fastmcp) | 47cbc65 | 153,385 | 344 | 10.4 s | 6.9 s |
+| [black](https://github.com/psf/black) | f958484 | 107,109 | 57 | 4.6 s | 3.5 s |
+| [fastapi](https://github.com/fastapi/fastapi) | 3c09ba2 | 36,919 | 558 | 2.5 s | 2.0 s |
+
+(Lines: non-test `.py` files under the project, `wc -l`.) Whole-process wall time on pydantic-ai,
+including start-up, output and exit: 140.7 s on 0.1.3, 36.0 s on 0.1.4. Peak memory there is about
+0.95 GB. The cost that grew faster than the code was `shallow-module`; the rest scales roughly with
+size (0.1.4 is still about 3-8 s per 100,000 lines).
+
 ## What it does not see
 
 The typer is deliberately conservative. A receiver gets a type only from annotations, constructor

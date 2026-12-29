@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,7 @@ from ..discover import Config
 from ..facts import collect
 from ..findings import Finding
 from ..project import Project
+from ..types import clear_caches
 from . import cycles, leaks, shallow, tangles
 
 
@@ -24,7 +26,31 @@ class Analysis:
     parse_errors: list[str] = field(default_factory=list)
 
 
+# A long-running process (the MCP server) must give each project's syntax trees back when an analysis
+# ends, or every call adds the whole project to its memory. A process that analyses and exits sets
+# this to False: freeing millions of objects one by one just before exit took 12 s on a 640 000-line repo.
+RELEASE_AFTER_RUN = True
+ANALYSES_RUN = 0
+
+
 def analyze(root: Path, cfg: Config | None = None) -> Analysis:
+    # Analysis builds a few million small objects and frees almost none of them until it ends, so
+    # the cyclic collector only re-scans a growing heap: switching it off took a quarter off
+    # the run time on a 270 000-line project. It is restored (and left to run) when this returns.
+    global ANALYSES_RUN
+    ANALYSES_RUN += 1
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        return _analyze(root, cfg)
+    finally:
+        if RELEASE_AFTER_RUN:
+            clear_caches()
+        if was_enabled:
+            gc.enable()
+
+
+def _analyze(root: Path, cfg: Config | None) -> Analysis:
     t0 = time.perf_counter()
     cfg = cfg or Config.load(root)
     p = Project(root, cfg)

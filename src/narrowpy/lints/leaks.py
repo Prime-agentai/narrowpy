@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 
+from ..astwalk import walk
 from ..facts import Access, Facts, is_private
 from ..findings import HELD_IN_MIND, HINTS, Finding
 from ..hierarchy import inherits, lineage
@@ -47,7 +48,7 @@ def is_record(cls: ClassInfo) -> bool:
             if not m.node.args.args:
                 continue
             me = m.node.args.args[0].arg
-            for n in ast.walk(m.node):
+            for n in walk(m.node):
                 if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == me and n.attr in fields:
                     return False
     return True

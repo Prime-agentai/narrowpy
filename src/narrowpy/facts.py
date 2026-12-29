@@ -17,7 +17,7 @@ from typing import Literal
 from .findings import Site
 from .hierarchy import member
 from .project import ClassInfo, Module, Project, Symbol
-from .types import ClassTy, Scope, Typer, module_nodes, own_nodes
+from .types import ClassTy, Scope, Typer, module_scope_nodes, own_nodes, own_scope
 
 AccessKind = Literal["read", "write", "index", "call", "reach"]
 
@@ -129,11 +129,7 @@ class Collector:
     # -- one scope ------------------------------------------------------------------
 
     def _unit(self, mod: Module, root: ast.AST, scope: Scope, thing: str | None, module_level: bool) -> None:
-        nodes = own_nodes(root) if not module_level else module_nodes(mod.tree)
-        parent: dict[ast.AST, ast.AST] = {}
-        for n in [root, *nodes]:
-            for c in ast.iter_child_nodes(n):
-                parent[c] = n
+        nodes, parent = own_scope(root) if not module_level else module_scope_nodes(mod.tree)
         consumed: set[int] = set()
         imports = scope.imports()
         # The first positional parameter of a method is its own instance.
